@@ -2604,7 +2604,36 @@ local BRACKET_SEGMENTS = {
 	{67.5, 360, 17, 1.5}, {67.5, 343, 1.5, 17},
 	{280.5, 360, 17, 1.5}, {297.5, 343, 1.5, 17},
 }
-local DEFAULT_HUE = 13 / 161
+local THEME_WIDTH, SPECTRUM_INSET, SPECTRUM_WIDTH = 175, 7, 161
+local DEFAULT_HUE = 13 / SPECTRUM_WIDTH
+-- Figma spectrum stops in left-to-right screen order.
+local SPECTRUM_STOPS = {
+	{0, Color3.fromRGB(255, 0, 0)},
+	{0.05208331, Color3.fromRGB(255, 79, 0)},
+	{0.11458331, Color3.fromRGB(255, 129, 0)},
+	{0.16666669, Color3.fromRGB(255, 195, 0)},
+	{0.21354169, Color3.fromRGB(240, 246, 0)},
+	{0.26041669, Color3.fromRGB(172, 255, 0)},
+	{0.30729169, Color3.fromRGB(42, 255, 0)},
+	{0.359375, Color3.fromRGB(0, 255, 34)},
+	{0.41666669, Color3.fromRGB(0, 255, 104)},
+	{0.46354169, Color3.fromRGB(0, 255, 181)},
+	{0.52083334, Color3.fromRGB(0, 245, 255)},
+	{0.56770834, Color3.fromRGB(0, 219, 255)},
+	{0.61458334, Color3.fromRGB(34, 139, 222)},
+	{0.66666666, Color3.fromRGB(0, 142, 255)},
+	{0.71875, Color3.fromRGB(0, 124, 255)},
+	{0.765525, Color3.fromRGB(4, 49, 255)},
+	{0.765625, Color3.fromRGB(6, 12, 255)},
+	{0.81760833, Color3.fromRGB(45, 1, 255)},
+	{0.81770833, Color3.fromRGB(49, 0, 255)},
+	{0.86979167, Color3.fromRGB(154, 0, 255)},
+	{0.91135833, Color3.fromRGB(224, 0, 251)},
+	{0.91145834, Color3.fromRGB(234, 0, 250)},
+	{0.953025, Color3.fromRGB(252, 0, 114)},
+	{0.953125, Color3.fromRGB(255, 0, 94)},
+	{1, Color3.fromRGB(240, 0, 0)},
+}
 
 -- Card geometry and row text come from the Main canvas, in local Figma pixels.
 local CARDS = {
@@ -2698,6 +2727,19 @@ end
 
 local function point(input)
 	return Vector2.new(input.Position.X, input.Position.Y)
+end
+
+local function spectrumColor(position)
+	local previous = SPECTRUM_STOPS[1]
+	for index = 2, #SPECTRUM_STOPS do
+		local stop = SPECTRUM_STOPS[index]
+		if position <= stop[1] then
+			local weight = (position - previous[1]) / (stop[1] - previous[1])
+			return previous[2]:Lerp(stop[2], weight)
+		end
+		previous = stop
+	end
+	return previous[2]
 end
 
 local function artworkImage(parent, name, z, images)
@@ -2901,14 +2943,13 @@ function Menu:_buildPlayer()
 			Rotation = 90,
 			Color = ColorSequence.new(Color3.fromRGB(124, 241, 172), Color3.fromRGB(32, 205, 226)),
 		})
-		fill(player, "Theme glass", 94, 410, 175, 19, WHITE, 0.07 * PANEL_ALPHA, 10, 4)
-		local spectrum = fill(player, "Spectrum", 101, 417, 161, 5, WHITE, 0.8 * PANEL_ALPHA, 3, 5)
+		fill(player, "Theme glass", 94, 410, THEME_WIDTH, 19, WHITE, 0.07 * PANEL_ALPHA, 10, 4)
+		local spectrum = fill(player, "Spectrum", 94 + SPECTRUM_INSET, 417, SPECTRUM_WIDTH, 5,
+			WHITE, 0.8 * PANEL_ALPHA, 3, 5)
 		local keys = {}
-		for i, color in ipairs({
-			Color3.fromRGB(255, 0, 0), Color3.fromRGB(255, 196, 0), Color3.fromRGB(0, 255, 0),
-			Color3.fromRGB(0, 221, 255), Color3.fromRGB(60, 0, 255), Color3.fromRGB(240, 0, 0),
-		}) do
-			keys[i] = ColorSequenceKeypoint.new((i - 1) / 5, color)
+		for step = 0, 16 do
+			local position = step / 16
+			keys[step + 1] = ColorSequenceKeypoint.new(position, spectrumColor(position))
 		end
 		make("UIGradient", spectrum, {Color = ColorSequence.new(keys)})
 	end
@@ -2941,12 +2982,12 @@ function Menu:_buildPlayer()
 			self:SetSwatch(index)
 		end)
 	end
-	self:SetSwatch(1)
-
-	local theme = button(player, "Theme", 94, 410, 175, 19, 6)
+	local theme = button(player, "Theme", 94, 410, THEME_WIDTH, 19, 6)
 	self._theme = theme
-	self._hueKnob = fill(theme, "Thumb", 16, 6, 8, 8, WHITE, PANEL_ALPHA, 4, 7)
+	self._hueKnob = fill(theme, "Thumb", 0, 0, 8, 8, WHITE, PANEL_ALPHA, 4, 7)
+	self._hueKnob.AnchorPoint = Vector2.new(0.5, 0.5)
 	self:SetHue(DEFAULT_HUE)
+	self:SetSwatch(1)
 
 	self:_connect(theme.InputBegan, function(input)
 		if isPointer(input) and not self._pointer then
@@ -3054,9 +3095,9 @@ end
 function Menu:_sampleHue(position)
 	local bounds = self._theme.AbsoluteSize
 	if bounds.X > 0 then
-		local scale = bounds.X / 175
-		local elapsed = position.X - self._theme.AbsolutePosition.X - 7 * scale
-		self:SetHue(math.clamp(elapsed / (161 * scale), 0, 1))
+		local scale = bounds.X / THEME_WIDTH
+		local elapsed = (position.X - self._theme.AbsolutePosition.X) / scale - SPECTRUM_INSET
+		self:SetHue(math.clamp(elapsed / SPECTRUM_WIDTH, 0, 1))
 	end
 end
 
@@ -3091,24 +3132,32 @@ function Menu:SetBody(value)
 	end
 end
 
-function Menu:SetSwatch(index)
-	local color = SWATCHES[index]
-	assert(color, "Swatch index must be between 1 and 4")
-	self.Swatch = index
-	for i, stroke in ipairs(self._swatchStrokes) do
-		stroke.Color = i == 1 and Color3.fromRGB(226, 244, 255) or SWATCHES[i]
-		stroke.Thickness = i == index and 2 or 1
-		stroke.Transparency = 1 - (i == index and 1 or 0.55) * PANEL_ALPHA
+function Menu:_setPreviewColor(color, swatch)
+	if self.Swatch ~= swatch then
+		self.Swatch = swatch
+		for i, stroke in ipairs(self._swatchStrokes) do
+			local selected = i == swatch
+			stroke.Color = i == 1 and Color3.fromRGB(226, 244, 255) or SWATCHES[i]
+			stroke.Thickness = selected and 2 or 1
+			stroke.Transparency = 1 - (selected and 1 or 0.55) * PANEL_ALPHA
+		end
 	end
 	for _, bracket in ipairs(self._previewBrackets) do
 		bracket.BackgroundColor3 = color
 	end
 end
 
+function Menu:SetSwatch(index)
+	local color = SWATCHES[index]
+	assert(color, "Swatch index must be between 1 and 4")
+	self:_setPreviewColor(color, index)
+end
+
 function Menu:SetHue(value)
 	assert(type(value) == "number" and value >= 0 and value <= 1, "Hue must be between 0 and 1")
 	self.Hue = value
-	self._hueKnob.Position = UDim2.fromOffset(math.round(3 + value * 161), 6)
+	self._hueKnob.Position = UDim2.fromScale((SPECTRUM_INSET + value * SPECTRUM_WIDTH) / THEME_WIDTH, 0.5)
+	self:_setPreviewColor(spectrumColor(value))
 end
 
 function Menu:_enqueueToast(message)

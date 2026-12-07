@@ -17,6 +17,6 @@ Nayix.new(Players.LocalPlayer:WaitForChild("PlayerGui"))
 
 3. Select **Play** to start the client and open the menu.
 
-All switches start off. Press **Right Shift** to hide the menu and press it again to show it. The four swatches set the color of the brackets around the player preview.
+All switches start off. Press **Right Shift** to hide the menu and press it again to show it. Click a swatch or drag the spectrum slider to set the player-preview bracket color.
 
 The embedded artwork uses `EditableImage`. Enable **Allow Mesh / Image APIs** in a published experience to display it. The menu uses simpler native controls when the image API is unavailable. [Roblox EditableImage documentation](https://create.roblox.com/docs/reference/engine/classes/EditableImage)
