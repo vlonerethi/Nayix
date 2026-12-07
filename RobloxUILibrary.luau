@@ -4,6 +4,8 @@
 -- Instantiate with RobloxUILibrary.new(Players.LocalPlayer:WaitForChild("PlayerGui")).
 local AssetService = game:GetService("AssetService")
 local EncodingService = game:GetService("EncodingService")
+local GuiService = game:GetService("GuiService")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
@@ -2587,6 +2589,19 @@ local WHITE = Color3.new(1, 1, 1)
 local BLACK = Color3.new(0, 0, 0)
 local TOGGLE_TWEEN = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local TOAST_TWEEN = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local GLOW_CORNER_RADIUS = 22
+local GLOW_INTENSITY = 1.4
+local GLOW_EDGE_BAND = 0.30
+local GLOW_SWEEP_TIME = 3.4
+local GLOW_START_ANGLE = -90
+local GLOW_MASK = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 1),
+	NumberSequenceKeypoint.new(0.40, 1),
+	NumberSequenceKeypoint.new(0.475, 0),
+	NumberSequenceKeypoint.new(0.525, 0),
+	NumberSequenceKeypoint.new(0.60, 1),
+	NumberSequenceKeypoint.new(1, 1),
+})
 
 local BODY_OPTIONS = {"Head", "Body", "Full body"}
 local SWATCHES = {
@@ -2684,6 +2699,112 @@ local function edge(parent, color, opacity, thickness)
 		Color = color,
 		Transparency = 1 - opacity,
 	})
+end
+
+local function glowLayer(effect, opacity)
+	local gradient = make("UIGradient", effect, {
+		Type = Enum.GradientType.Conical,
+		Transparency = GLOW_MASK,
+	})
+	return {effect = effect, gradient = gradient, opacity = opacity}
+end
+
+local function paintBorderGlow(glow)
+	-- The bright part of the conical mask lies halfway around the circle.
+	local rotation = (glow.angle + 180) % 360
+	for _, layer in ipairs(glow.layers) do
+		layer.gradient.Rotation = rotation
+		layer.effect.Transparency = 1 - math.clamp(layer.opacity * glow.strength * GLOW_INTENSITY, 0, 1)
+	end
+end
+
+function Menu:_addBorderGlow(panel)
+	local outline = box("Frame", panel, "Border glow", 0, 0, 0, 0, 2)
+	outline.Size = UDim2.fromScale(1, 1)
+	corner(outline, GLOW_CORNER_RADIUS)
+	edge(outline, WHITE, 0.08, 1)
+
+	local outer = make("UIShadow", outline, {
+		Color = WHITE,
+		BlurRadius = UDim.new(0, 40),
+		Offset = UDim2.fromOffset(0, 0),
+		Spread = UDim2.fromOffset(2, 2),
+		ShowBehindParent = false,
+		Transparency = 1,
+		ZIndex = -2,
+	})
+	local inner = make("UIShadow", outline, {
+		Color = WHITE,
+		BlurRadius = UDim.new(0, 10),
+		Offset = UDim2.fromOffset(0, 0),
+		Spread = UDim2.fromOffset(1, 1),
+		ShowBehindParent = false,
+		Transparency = 1,
+		ZIndex = -1,
+	})
+	local glow = {
+		panel = panel,
+		angle = GLOW_START_ANGLE,
+		strength = 0,
+		layers = {
+			glowLayer(outer, 0.20),
+			glowLayer(inner, 0.45),
+			glowLayer(edge(outline, WHITE, 0, 1.5), 0.78),
+		},
+	}
+	table.insert(self._borderGlows, glow)
+end
+
+function Menu:_stepBorderGlow(dt)
+	if not self._menu.Visible or not self.Gui.Enabled then
+		return
+	end
+
+	self._glowElapsed = math.min(self._glowElapsed + dt, GLOW_SWEEP_TIME)
+	local elapsed = self._glowElapsed
+	local fadeIn = math.min(elapsed / 0.4, 1)
+	local fadeOut = math.min((GLOW_SWEEP_TIME - elapsed) / 0.8, 1)
+	local sweepStrength = 0.72 * fadeIn * fadeOut
+	local progress = elapsed / GLOW_SWEEP_TIME
+	local sweepAngle = GLOW_START_ANGLE + 360 * (progress * progress * (3 - 2 * progress))
+	local blend = 1 - math.exp(-dt * 16)
+
+	local cursor
+	local active = self._pointer
+	if active and active.input.UserInputType == Enum.UserInputType.Touch then
+		cursor = Vector2.new(active.input.Position.X, active.input.Position.Y)
+	elseif UserInputService.MouseEnabled and UserInputService:GetLastInputType() ~= Enum.UserInputType.Touch then
+		local inset = GuiService:GetGuiInset()
+		cursor = UserInputService:GetMouseLocation() - inset
+	end
+
+	for _, glow in ipairs(self._borderGlows) do
+		local targetStrength, targetAngle = sweepStrength, sweepAngle
+		local half = glow.panel.AbsoluteSize * 0.5
+		if cursor and half.X > 0 and half.Y > 0 then
+			local delta = cursor - glow.panel.AbsolutePosition - half
+			local distance = math.max(math.abs(delta.X) / half.X, math.abs(delta.Y) / half.Y)
+			if distance <= 1 then
+				local edgeWeight = math.clamp((distance - 1 + GLOW_EDGE_BAND) / GLOW_EDGE_BAND, 0, 1)
+				if edgeWeight > 0 then
+					targetStrength = edgeWeight * edgeWeight
+					targetAngle = math.deg(math.atan2(delta.Y, delta.X))
+				end
+			end
+		end
+
+		if targetStrength > 0 or glow.strength > 0 then
+			if targetStrength > 0 then
+				local turn = (targetAngle - glow.angle + 180) % 360 - 180
+				glow.angle = (glow.angle + turn * blend) % 360
+			end
+			glow.strength += (targetStrength - glow.strength) * blend
+			if targetStrength == 0 and glow.strength < 0.002 then
+				glow.strength = 0
+			end
+			paintBorderGlow(glow)
+		end
+	end
 end
 
 local function fill(parent, name, x, y, w, h, color, opacity, radius, z)
@@ -2887,6 +3008,7 @@ function Menu:_buildPanel(initial)
 	if not baked then
 		nativeGlass(panel, PANEL_WIDTH, PANEL_HEIGHT, 20, PANEL_ALPHA, 0.06, 1)
 	end
+	self:_addBorderGlow(panel)
 
 	for _, card in ipairs(CARDS) do
 		local x, y, w, h, heading, rows = table.unpack(card, 1, 6)
@@ -2957,6 +3079,7 @@ function Menu:_buildPlayer()
 		make("UIGradient", spectrum, {Color = ColorSequence.new(keys)})
 	end
 	self._previewCaption = caption
+	self:_addBorderGlow(player)
 
 	self._previewBrackets = {}
 	for index, segment in ipairs(BRACKET_SEGMENTS) do
@@ -3198,6 +3321,14 @@ end
 
 function Menu:SetVisible(visible)
 	assert(type(visible) == "boolean", "Visibility must be a boolean")
+	if visible and not self._menu.Visible then
+		self._glowElapsed = 0
+		for _, glow in ipairs(self._borderGlows) do
+			glow.angle = GLOW_START_ANGLE
+			glow.strength = 0
+			paintBorderGlow(glow)
+		end
+	end
 	self._menu.Visible = visible
 	if not visible then
 		self._pointer = nil
@@ -3254,6 +3385,8 @@ function Menu.new(playerGui, options)
 		_images = {},
 		_toggles = {},
 		_queue = {},
+		_borderGlows = {},
+		_glowElapsed = 0,
 		_notificationDuration = duration,
 		Body = options.Body or "Body",
 	}, Menu)
@@ -3279,6 +3412,9 @@ function Menu.new(playerGui, options)
 	self:_buildPanel(options.Toggles or {})
 	self:_buildPlayer()
 	self:_buildToast()
+	self:_connect(RunService.PreRender, function(dt)
+		self:_stepBorderGlow(dt)
+	end)
 	self:_connect(surface:GetPropertyChangedSignal("AbsoluteSize"), function()
 		self:_fit()
 	end)
